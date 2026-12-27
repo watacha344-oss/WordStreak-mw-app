@@ -311,6 +311,14 @@
           <input type="radio" name="direction" value="mixed"> ランダム(両方を混ぜる)
         </label>
       </div>
+      <div class="settings-block">
+        <h3>バックアップ</h3>
+        <p class="desc">単語帳、覚えた記録、連続学習の日数、設定を1つのファイルに保存します。ブラウザのデータを消したときや機種変更のときは、そのファイルを読み込むと元に戻せます。</p>
+        <button class="btn btn-primary btn-block" id="btn-backup" type="button">バックアップを保存する</button>
+        <button class="btn btn-block" id="btn-restore" type="button" style="margin-top:8px">ファイルから復元する</button>
+        <p class="desc" id="backup-last" style="margin:12px 0 0"></p>
+        <input type="file" id="restore-input" accept=".json,application/json" style="display:none">
+      </div>
     </section>
   </div>
 </div>
@@ -1192,6 +1200,9 @@ function renderStats(){
 
 /* ---------- 設定 ---------- */
 function renderSettings(){
+  let last = null;
+  try{ last = localStorage.getItem(BACKUP_KEY); } catch(e){}
+  document.getElementById('backup-last').textContent = last ? `前回の保存: ${last}` : 'まだ保存していません';
   document.querySelectorAll('input[name="accent"]').forEach(r => {
     r.checked = (r.value === settings.accent);
     r.closest('.radio-card').classList.toggle('selected', r.value === settings.accent);
@@ -1219,6 +1230,87 @@ document.querySelectorAll('input[name="direction"]').forEach(r => {
     showToast(`出題方向を「${labels[r.value]}」にしました`);
   });
 });
+
+/* ---------- バックアップと復元 ---------- */
+const BACKUP_KEY = "wordstreak-last-backup-v1";
+function readBackup(text){
+  const j = JSON.parse(text);
+  const d = j && j.app === 'wordstreak' && j.data;
+  if(!d || !d.store || !Array.isArray(d.store.files) || !d.store.files.length || !d.store.wordsByFile) throw new Error('format');
+  // idは画面のHTMLにそのまま入るので、英数字以外は受け付けない
+  const okId = v => typeof v === 'string' && /^[a-z0-9]+$/i.test(v);
+  const num = v => Math.max(0, Math.floor(Number(v)) || 0);
+  const day = v => /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
+  const wordsByFile = {};
+  const files = d.store.files.map(f => {
+    const list = d.store.wordsByFile[f.id];
+    if(!okId(f.id) || !Array.isArray(list)) throw new Error('format');
+    wordsByFile[f.id] = list.map(w => {
+      if(!okId(w.id) || typeof w.en !== 'string' || typeof w.ja !== 'string') throw new Error('format');
+      return { ...w, type: w.type === 'phrase' ? 'phrase' : 'word', box: Math.min(MAX_BOX, num(w.box)),
+        lastReviewed: day(w.lastReviewed), correct: num(w.correct), wrong: num(w.wrong) };
+    });
+    const icon = typeof f.icon === 'string' && /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+\/=]+$/i.test(f.icon) ? f.icon : null;
+    return { ...f, name: String(f.name), icon };
+  });
+  const s = d.settings || {};
+  return {
+    store: { files, wordsByFile, importedPresets: Array.isArray(d.store.importedPresets) ? d.store.importedPresets : [] },
+    settings: {
+      accent: s.accent === 'us' ? 'us' : 'uk',
+      reviewDirection: ['en-ja','ja-en','mixed'].includes(s.reviewDirection) ? s.reviewDirection : 'en-ja'
+    },
+    streak: d.streak && day(d.streak.last) ? { last: d.streak.last, count: num(d.streak.count) } : null
+  };
+}
+function putRaw(raw){
+  Object.entries(raw).forEach(([k, v]) => v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v));
+}
+async function reloadAll(){
+  await loadSettings();
+  await loadStore();
+  importPresets(false);
+  goHome();
+}
+async function applyBackup(b){
+  const before = {};
+  [STORE_KEY, SETTINGS_KEY, STREAK_KEY].forEach(k => { before[k] = localStorage.getItem(k); });
+  try{
+    putRaw({ [STORE_KEY]: JSON.stringify(b.store), [SETTINGS_KEY]: JSON.stringify(b.settings),
+      [STREAK_KEY]: b.streak ? JSON.stringify(b.streak) : null });
+  } catch(e){
+    putRaw(before);
+    showToast('空き容量が足りず復元できませんでした', null, 4000);
+    return;
+  }
+  await reloadAll();
+  showToast('復元しました', { label: '元に戻す', fn: async () => { putRaw(before); await reloadAll(); showToast('復元する前に戻しました'); } }, 8000);
+}
+document.getElementById('btn-backup').addEventListener('click', () => {
+  const data = { app: 'wordstreak', version: 1, savedAt: new Date().toISOString(), data: { store, settings, streak: getStreak() } };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = `wordstreak-backup-${todayStr()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  try{ localStorage.setItem(BACKUP_KEY, todayStr()); } catch(e){}
+  renderSettings();
+  showToast('ファイルを書き出しました');
+});
+const restoreInput = document.getElementById('restore-input');
+document.getElementById('btn-restore').addEventListener('click', () => restoreInput.click());
+restoreInput.addEventListener('change', async () => {
+  const file = restoreInput.files[0];
+  restoreInput.value = '';
+  if(!file) return;
+  let b;
+  try{ b = readBackup(await file.text()); }
+  catch(e){ showToast('WordStreakのバックアップではないようです', null, 4000); return; }
+  const n = Object.values(b.store.wordsByFile).flat().length;
+  askConfirm(`単語帳${b.store.files.length}冊・${n}語を復元します。今の単語帳と記録は、このファイルの内容に置き換わります。`, '置き換えて復元する', () => applyBackup(b));
+});
+// 端末の空きが少ないときに、ブラウザが自動でデータを消すのを防ぐよう頼む
+if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 (async function init(){
   await loadSettings();
