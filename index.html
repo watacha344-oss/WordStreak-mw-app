@@ -2,6 +2,8 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
+<!-- GitHub Pages 用。vercel.json の CSP と同じ内容にする（frame-ancestors だけは meta では効かない） -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com https://api.mymemory.translated.net; base-uri 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>WordStreak — 英単語学習アプリ</title>
 <link rel="manifest" href="manifest.json">
@@ -372,7 +374,7 @@ const STREAK_KEY = "wordstreak-streak-v1";
 function getStreak(){
   try{
     const v = JSON.parse(localStorage.getItem(STREAK_KEY) || 'null');
-    if(v && (v.last === todayStr() || v.last === yesterdayStr())) return { last: v.last, count: v.count || 0 };
+    if(v && (v.last === todayStr() || v.last === yesterdayStr())) return { last: v.last, count: Number(v.count) || 0 };
   } catch(e){}
   return { last: null, count: 0 };
 }
@@ -659,11 +661,11 @@ function renderHome(){
     const pct = list.length ? Math.round(mastered / list.length * 100) : 0;
     const numMatch = (f.name || '').match(/^Section\s*(\d+)/i);
     const initial = escapeHtml(numMatch ? numMatch[1] : ((f.name || '?').trim().charAt(0).toUpperCase() || '?'));
-    const iconInner = f.icon ? `<img src="${f.icon}" alt="">` : `<span>${initial}</span>`;
+    const iconInner = f.icon ? `<img src="${escapeHtml(f.icon)}" alt="">` : `<span>${initial}</span>`;
     const iconStyle = f.icon ? '' : ` style="background:${avatarColor(f.name || '')}"`;
     const badge = list.length === 0 ? '' : `<span class="due-badge">今日 ${doneToday}語</span>`;
     return `
-      <div class="file-slot" style="${blobStyle(f.id)}"><div class="file-card" data-id="${f.id}">
+      <div class="file-slot" style="${blobStyle(f.id)}"><div class="file-card" data-id="${escapeHtml(f.id)}">
         <div class="file-icon"${iconStyle}>${iconInner}</div>
         <div class="file-info">
           <div class="file-name">${escapeHtml(f.name)}</div>
@@ -671,7 +673,7 @@ function renderHome(){
           <div class="file-progress"><div style="width:${pct}%"></div></div>
         </div>
         <div class="file-side">
-          <button class="star-btn ${f.favorite ? 'active' : ''}" data-id="${f.id}" type="button" aria-label="お気に入り">★</button>
+          <button class="star-btn ${f.favorite ? 'active' : ''}" data-id="${escapeHtml(f.id)}" type="button" aria-label="お気に入り">★</button>
         </div>
       </div></div>`;
   }).join('');
@@ -1040,7 +1042,7 @@ function renderList(){
       <div class="box-dots">
         ${Array.from({length: MAX_BOX+1}).map((_,i) => `<span class="${i<=w.box?'on':''}"></span>`).join('')}
       </div>
-      <button class="del" data-id="${w.id}" aria-label="削除">✕</button>
+      <button class="del" data-id="${escapeHtml(w.id)}" aria-label="削除">✕</button>
     </div>
   `).join('');
   body.querySelectorAll('.del').forEach(btn => btn.addEventListener('click', () => deleteWord(btn.dataset.id)));
